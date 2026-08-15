@@ -1,0 +1,68 @@
+---
+description: What the Enterprise RAG platform is and the non-negotiable security model
+alwaysApply: true
+---
+
+# Enterprise RAG platform
+
+Secure, role-aware RAG over internal company knowledge: FastAPI gateway, Celery/Redis
+async ingestion, PostgreSQL + `pgvector` for both metadata and embeddings, an LLM agent
+with tool calling, streamed over SSE to a Next.js client (voice via the OpenAI Realtime API).
+
+Phases 1-5a are done: schema + RLS (`db/migrations/`), Celery ingestion (`app/ingestion/`),
+the gateway with hybrid retrieval (`app/api/`, `app/retrieval.py`), the streaming agent
+(`app/agent/`), and the web client (`web/`). No voice interface yet. `docs/` is the spec.
+
+## Non-negotiable
+
+Access control is enforced by PostgreSQL Row-Level Security, keyed on `tenant_id` and
+`role_level` bound to the session per request. Never filter permissions in Python; if a
+query needs an application-side `WHERE tenant_id = ...` to be safe, the schema or policy
+is wrong. The pooled DB role must not own the tables or be superuser, or RLS is bypassed.
+
+`tenant_id` and `role_level` come from the verified JWT only — never from a request body,
+query string, or header, and never in a Pydantic request model.
+
+Agent tools execute with the caller's identity, never with elevated credentials, and their
+schemas expose no tenant or role parameter. Isolation must never depend on the model
+behaving well.
+
+## Conventions
+
+- Every query on `documents`, `chunks`, or `ingestion_jobs` goes through
+  `app.db.principal_transaction`; nothing else binds the principal.
+- Async everywhere in FastAPI; `asyncpg` pool, acquire late and release early, never hold
+  a connection across an LLM or embedding call.
+- Ingestion never runs inline in a request handler — enqueue a Celery task, return a job id.
+- In Celery code, `run_async` may only be called from the task body; calling it inside a
+  coroutine re-enters the worker's running event loop and raises.
+- Ingestion is idempotent on `documents.content_sha256`; redelivery must stay a no-op.
+- A resource the caller cannot see is 404, never 403 — another tenant's, or one above their
+  clearance. The RLS policy is `FOR ALL`, so `DELETE` is governed by the same `USING` clause
+  as `SELECT`; a row that is invisible is already undeletable without any handler check.
+- Destructive operations get their own scope: `documents:delete` is not `documents:write`.
+- Deleting data deletes everything derived from it, spooled upload files included. Rebuild
+  those paths from a UUID and a configured directory, never from a stored value.
+- Use `<=>` (cosine) with `vector_cosine_ops` indexes, not `<->`. For trigram keyword
+  search use `<%` (word similarity), not `%`.
+- Bind the principal with `set_config(..., is_local => true)` inside the transaction, so it
+  cannot leak to the next request on a pooled connection.
+- Retrieval changes require a test proving cross-tenant and cross-role reads return nothing.
+- The suite truncates tables: it runs only against `rag_test` (`make db-test`) and refuses a
+  database whose name does not end in `_test`. Never aim it at the development database.
+- `app/config.py` loads `.env` but skips it under pytest; test environment lives in
+  `tests/conftest.py`. An empty value means unset for any secret.
+- Retry on what an error means, not its status code (`app/openai_errors.py`): OpenAI's 429
+  covers both transient throttling and a permanently exhausted balance.
+- Anything that weakens security for convenience is off by default, gated on an explicit env
+  var, warns on startup, and has a test proving the default is safe (`POST /v1/dev/token`).
+- `CORS_ORIGINS` is an explicit list, never `*`; the browser sends a bearer token.
+- The frontend renders and never filters. It may display the session's tenant and clearance
+  but must not use them to hide results; the database already did that.
+- Browser SSE goes through `web/lib/sse.ts`, not `EventSource` (no POST, no auth header).
+  `sse-starlette` frames records with CRLF, so never split on `\n\n` alone.
+
+## Read before working
+
+`AGENTS.md`, then `docs/roadmap.md` for the active phase, then the relevant one of
+`docs/architecture.md`, `docs/data-model.md`, `docs/decisions.md`, `docs/glossary.md`.

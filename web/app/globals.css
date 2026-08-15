@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme {
+  --color-surface: #0b0d12;
+  --color-panel: #12151d;
+  --color-edge: #232833;
+  --color-ink: #e7e9ee;
+  --color-muted: #8b93a7;
+  --color-accent: #5b9cff;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The app is a fixed shell: the sidebar and the transcript scroll, the page itself never does.
+   Without this, any overflow inside a pane adds a second scrollbar down the whole window. */
+body {
+  overflow: hidden;
+}
+
+/* Themed scrollbars. The defaults are light, wide, and sit badly against a dark panel, but
+   hiding them outright would leave no indication that there is more to read. This keeps a slim
+   thumb that gains contrast on hover. Both syntaxes are needed: `scrollbar-color` covers Firefox
+   and Chrome, `::-webkit-scrollbar` covers Safari, which still ignores the standard property. */
+.scrollable {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-edge) transparent;
+  /* Reserve the gutter so content does not shift sideways when the thumb appears. */
+  scrollbar-gutter: stable;
+  /* Reaching the end of a pane must not start scrolling whatever is behind it. */
+  overscroll-behavior: contain;
+}
+
+.scrollable::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.scrollable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollable::-webkit-scrollbar-thumb {
+  /* The transparent border plus content-box clipping is what makes the thumb look inset and
+     slim while keeping the full 10px as a comfortable grab target. */
+  background: var(--color-edge);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 9999px;
+}
+
+.scrollable:hover::-webkit-scrollbar-thumb {
+  background: #39404f;
+  background-clip: content-box;
+}
+
+.scrollable::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* The streaming caret sits inside the last rendered block rather than after the container, so
+   it trails the final word instead of dropping onto a line of its own below the answer. */
+.caret > :last-child::after,
+.caret > ul:last-child > li:last-child::after,
+.caret > ol:last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5ch;
+  height: 1em;
+  margin-left: 2px;
+  background: var(--color-accent);
+  vertical-align: text-bottom;
+  animation: pulse-dot 1s ease-in-out infinite;
+}
+
+/* Without this the caret would appear twice on a trailing list: once on the list element and
+   again on its last item. */
+.caret > ul:last-child::after,
+.caret > ol:last-child::after {
+  content: none;
+}
