@@ -1,0 +1,80 @@
+databases:
+  - name: enterprise-rag-db
+    databaseName: rag
+    user: postgres
+    plan: free
+
+services:
+  - type: keyvalue
+    name: enterprise-rag-redis
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: enterprise-rag-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # scripts/migrate.py connects as the owner (DATABASE_URL), applies pending SQL
+    # migrations, then sets rag_app's password from APP_DB_PASSWORD -- see its docstring.
+    preDeployCommand: python scripts/migrate.py
+    # APP_DATABASE_URL isn't a single Render-managed value: it's the rag_app role (not the
+    # database owner) on the same instance, so it's assembled here from the owner
+    # connection's host/port/database plus the generated app password.
+    startCommand: >-
+      bash -c 'export APP_DATABASE_URL="postgresql://rag_app:${APP_DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}";
+      exec uvicorn app.api.main:app --host 0.0.0.0 --port $PORT'
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: enterprise-rag-db
+          property: connectionString
+      - key: DB_HOST
+        fromDatabase:
+          name: enterprise-rag-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: enterprise-rag-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: enterprise-rag-db
+          property: database
+      - key: APP_DB_PASSWORD
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: enterprise-rag-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ISSUER
+        value: enterprise-rag
+      - key: JWT_AUDIENCE
+        value: enterprise-rag-api
+      # No IdP is wired up yet, so the dev-token endpoint is how this demo switches
+      # tenant/clearance to show RLS isolation. See app/api/routes/dev.py.
+      - key: ENABLE_DEV_TOKEN_ENDPOINT
+        value: "true"
+      # Set to the Vercel URL after the frontend is deployed.
+      - key: CORS_ORIGINS
+        value: http://localhost:3000
+      - key: EMBEDDING_PROVIDER
+        value: openai
+      - key: LLM_PROVIDER
+        value: openrouter
+      - key: LLM_MODEL
+        value: openai/gpt-4o-mini
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # No worker is deployed on the free plan, so uploads spooled here are never picked
+      # up; kept only so the upload endpoint doesn't error before enqueueing.
+      - key: UPLOAD_DIR
+        value: var/uploads
